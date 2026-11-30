@@ -28,6 +28,13 @@ COMPARISON_CPU_CORES = 4
 DROPPED = {("video_only", 1000), ("mixed", 1000)}
 # Baseline conditions repeated at COMPARISON_CPU_CORES.
 CORES_COMPARISON = (("photo_only", 1000), ("mixed", 100))
+# Conditions repeated with the patched image. Optimization Hypothesis 1 only
+# changes photo thumbnails, so only photo-only conditions get a twin.
+OPTIMIZED = (
+    ("photo_only", 100, BASELINE_CPU_CORES),
+    ("photo_only", 1000, BASELINE_CPU_CORES),
+    ("photo_only", 1000, COMPARISON_CPU_CORES),
+)
 
 # Held constant for every run.
 CONSTANTS = {
@@ -47,6 +54,7 @@ RUN_ORDER_COLUMNS = (
     "photo_ratio",
     "concurrent_uploads",
     "cpu_cores",
+    "optimized",
 )
 BATCH_COLUMNS = (
     "run_order",
@@ -62,31 +70,38 @@ BATCH_COLUMNS = (
     "size_level",
     "resolution",
     "drain_timeout_seconds",
+    "optimized",
 )
 
 
-def conditions() -> list[tuple[str, int, int, str]]:
-    """Return (workload, uploads, cpu_cores, notes) for every condition."""
+def conditions() -> list[tuple[str, int, int, str, str]]:
+    """Return (workload, uploads, cpu_cores, notes, optimized) for every stock condition."""
     baseline = [
-        (workload, uploads, BASELINE_CPU_CORES, "baseline")
+        (workload, uploads, BASELINE_CPU_CORES, "baseline", "false")
         for workload in WORKLOADS
         for uploads in UPLOAD_LEVELS
         if (workload, uploads) not in DROPPED
     ]
     comparison = [
-        (workload, uploads, COMPARISON_CPU_CORES, "cores-comparison")
+        (workload, uploads, COMPARISON_CPU_CORES, "cores-comparison", "false")
         for workload, uploads in CORES_COMPARISON
     ]
     return baseline + comparison
 
 
 def shuffled_runs() -> list[dict[str, str]]:
+    rng = random.Random(SEED)
     runs = [
         (replicate, *condition)
         for replicate in REPLICATES
         for condition in conditions()
     ]
-    random.Random(SEED).shuffle(runs)
+    rng.shuffle(runs)
+    # Inserted at random positions so the stock runs keep their original order.
+    for replicate in REPLICATES:
+        for workload, uploads, cpu_cores in OPTIMIZED:
+            run = (replicate, workload, uploads, cpu_cores, "optimized", "true")
+            runs.insert(rng.randint(0, len(runs)), run)
     return [
         {
             **CONSTANTS,
@@ -97,8 +112,9 @@ def shuffled_runs() -> list[dict[str, str]]:
             "concurrent_uploads": str(uploads),
             "cpu_cores": str(cpu_cores),
             "photo_ratio": WORKLOADS[workload],
+            "optimized": optimized,
         }
-        for run_order, (replicate, workload, uploads, cpu_cores, notes) in enumerate(
+        for run_order, (replicate, workload, uploads, cpu_cores, notes, optimized) in enumerate(
             runs, start=1
         )
     ]

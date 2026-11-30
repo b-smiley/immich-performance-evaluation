@@ -106,7 +106,8 @@ input layout (as written by gh run download):
 
 columns:
   run_id                     from the artifact folder name
-  <factor>                   client (else server) run-params.json parameters.*
+  <factor>                   client (else server) run-params.json parameters.*;
+                             optimized is false for runs recorded without it
   upload_p50_ms..p99_ms      k6-summary.json metrics.http_req_duration.values
   error_rate                 k6-summary.json metrics.http_req_failed.values.rate
   uploads_per_s              k6-summary.json metrics.successful_uploads.values.rate
@@ -404,6 +405,8 @@ def load_run(run_id: str, folders: dict[str, Path]) -> tuple[dict, dict]:
     if isinstance(parameters, dict):
         # Only scalar settings can be CSV cells and group keys.
         factors = {name: value for name, value in parameters.items() if isinstance(value, (str, int, float))}
+        # Runs from before the optimized input used stock Immich.
+        factors.setdefault("optimized", "false")
 
     k6 = dig(read(client, "k6-summary.json"), "metrics")
     queues = read(client, "queue-summary.json")

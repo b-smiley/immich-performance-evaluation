@@ -24,6 +24,7 @@ PARAMETERS = {
     "res": "resolution",
     "iters": "iterations",
     "seed": "fixture_seed",
+    "opt": "optimized",
 }
 # Artifact names split on "_" and "=", so values cannot contain either.
 VALUE_PATTERN = re.compile(r"[A-Za-z0-9.]+")

@@ -62,7 +62,7 @@ size level's upper bound, so actual fixtures may fit slightly more.
 | large | video-only or mixed | Yes | No | No | No |
 
 Phase 2's 1000-upload video and mixed runs therefore cannot run on this client at
-any size level, so [Phase 2](#phase-2-36-randomized-runs) drops them. For Phase 1, see
+any size level, so [Phase 2](#phase-2-45-randomized-runs) drops them. For Phase 1, see
 [the feasibility of each run](#feasibility-of-the-phase-1-runs).
 
 ## Phase 1: 8-run fractional factorial, three repeats
@@ -162,10 +162,11 @@ interactions remain aliased with each other. This doubles the unique settings
 from 8 to 16 (48 runs with three repeats) and provides stronger interaction
 separation than the selected Resolution III screen.
 
-## Phase 2: 36 randomized runs
+## Phase 2: 45 randomized runs
 
-Phase 2 has 12 conditions with three replicates each: 30 baseline runs at 1 CPU
-core and 6 cores-comparison runs at 4 CPU cores.
+Phase 2 has 15 conditions with three replicates each: 30 baseline runs at 1 CPU
+core, 6 cores-comparison runs at 4 CPU cores, and 9 optimized runs that use the
+patched Immich image.
 
 **Baseline (30 runs, `cpu_cores=1`).** Cross the three workload compositions
 (photo-only, video-only, mixed) with the four concurrent-upload levels (1, 25,
@@ -184,7 +185,15 @@ infeasible). Two conditions keep the extra cost to 6 runs.
 **Dropped runs.** The video-only and mixed conditions at 1000 uploads are not
 run. They exceed k6's memory budget on the load generator at every size level,
 so preflight would refuse them (see [feasible upload levels](#feasible-upload-levels)).
-Without these 6 runs and with the 6 cores-comparison runs, the total stays at 36.
+Without these 6 runs and with the 6 cores-comparison runs, stock Immich gets 36
+runs.
+
+**Optimized (9 runs, `optimized=true`).** Repeat three photo-only conditions with
+the image patched for Optimization Hypothesis 1 (see [`patches/`](../patches/README.md)):
+100 and 1000 uploads at 1 core, and 1000 uploads at 4 cores. Each is compared
+with its stock twin above. The patch only changes photo thumbnails, so video and
+mixed conditions get no optimized twin. Build the image once with the
+`Build optimized Immich image` workflow before running Phase 2.
 
 Every run uses these constants:
 
@@ -197,6 +206,8 @@ Every run uses these constants:
 | `resolution` | `4k` |
 | `drain_timeout_seconds` | `600` |
 
+`optimized` is `false` except in the 9 optimized runs.
+
 `photo_ratio` comes from the workload: `1.0` photo-only, `0.0` video-only, and
 `0.5` mixed.
 
@@ -204,10 +215,10 @@ The generator writes two files from the same order:
 
 - [`phase2-run-order.csv`](phase2-run-order.csv), the run record, with
   `run_order`, `replicate`, `workload_composition`, `photo_ratio`,
-  `concurrent_uploads`, and `cpu_cores`.
+  `concurrent_uploads`, `cpu_cores`, and `optimized`.
 - [`experiments/phase2.csv`](../experiments/phase2.csv), the
   [batch file](batch-runs.md), with every load-test input and a `notes` label of
-  `baseline` or `cores-comparison`.
+  `baseline`, `cores-comparison`, or `optimized`.
 
 Regenerate both with:
 
@@ -216,8 +227,9 @@ python3 scripts/generate_phase2_run_order.py
 ```
 
 The generator uses Python's `random.Random` with fixed seed `5332026`; it
-shuffles all 36 individual runs together, not condition-sized blocks, so the
-cores-comparison runs are interleaved with the baseline. Keep the checked-in
+shuffles all 45 individual runs together, not condition-sized blocks, so the
+cores-comparison and optimized runs are interleaved with the baseline, and
+time-of-day and runner drift affect both arms alike. Keep the checked-in
 CSVs as the run record and follow the `run_order` sequence.
 
 To run Phase 2, follow [batch load test runs](batch-runs.md) with the `Immich load

@@ -79,6 +79,8 @@ on an x86 GitHub-hosted Ubuntu 24.04 runner and runs k6 from a separate ARM runn
 Tailscale. The Ubuntu version is pinned because cAdvisor cannot see individual
 containers on the Ubuntu 26.04 image. The Immich version is pinned through
 `IMMICH_VERSION` in `.env.example`; an existing local `.env` keeps its own value.
+With `optimized=true`, the server runs the patched image from
+[`patches/`](patches/README.md) instead of stock Immich.
 The `loadtest` environment must provide the Tailscale OAuth secrets and
 `IMMICH_DB_PASSWORD`; the workflow creates the ephemeral test account and API
 key at runtime.
