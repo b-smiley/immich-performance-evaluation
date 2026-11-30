@@ -21,7 +21,8 @@ The first line names the columns, and each later line is one run. Columns can be
 
 - **Load-test inputs:** `duration`, `concurrent_uploads`, `users`,
   `think_time_seconds`, `cpu_cores`, `photo_ratio`, `size_level`, `resolution`,
-  `iterations`, `fixture_seed`, `drain_timeout_seconds`.
+  `iterations`, `fixture_seed`, `drain_timeout_seconds`, `optimized` (`true` or
+  `false`).
 - **Labels:** `run_order`, `replicate`, `workload_composition`, `notes`. These appear
   in the job summaries but are not sent to the load test.
 

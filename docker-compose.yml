@@ -2,7 +2,7 @@ name: immich-performance
 
 services:
   immich-server:
-    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v3.4.2}
+    image: ${IMMICH_IMAGE:-ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v3.4.2}}
     cpuset: ${IMMICH_CPUSET:-0-3}
     volumes:
       - ${UPLOAD_LOCATION:-./data/upload}:/data

@@ -11,6 +11,7 @@ run-name: >-
   res=${{ inputs.resolution || '1080p' }}
   iters=${{ inputs.iterations || 'none' }}
   seed=${{ inputs.fixture_seed || '533' }}
+  opt=${{ inputs.optimized && 'true' || 'false' }}
 
 on:
   workflow_dispatch:
@@ -72,6 +73,11 @@ on:
         required: false
         default: "1800"
         type: string
+      optimized:
+        description: Run the patched Immich image (Optimization Hypothesis 1) instead of stock Immich
+        required: false
+        default: false
+        type: boolean
       environment:
         description: Environment supplying secrets (loadtest-batch is for the batch workflow)
         required: false
@@ -135,6 +141,11 @@ on:
         required: false
         default: "1800"
         type: string
+      optimized:
+        description: Run the patched Immich image (Optimization Hypothesis 1) instead of stock Immich
+        required: false
+        default: false
+        type: boolean
       environment:
         description: Environment supplying secrets (loadtest or loadtest-batch)
         required: false
@@ -145,7 +156,7 @@ permissions:
   contents: read
 
 env:
-  RUN_PARAMS: uploads=${{ inputs.concurrent_uploads || '1' }}_users=${{ inputs.users || '1' }}_think=${{ inputs.think_time_seconds || '0' }}_cores=${{ inputs.cpu_cores || '4' }}_dur=${{ inputs.duration || '30s' }}_photo=${{ inputs.photo_ratio || '0.5' }}_size=${{ inputs.size_level || 'small' }}_res=${{ inputs.resolution || '1080p' }}_iters=${{ inputs.iterations || 'none' }}_seed=${{ inputs.fixture_seed || '533' }}
+  RUN_PARAMS: uploads=${{ inputs.concurrent_uploads || '1' }}_users=${{ inputs.users || '1' }}_think=${{ inputs.think_time_seconds || '0' }}_cores=${{ inputs.cpu_cores || '4' }}_dur=${{ inputs.duration || '30s' }}_photo=${{ inputs.photo_ratio || '0.5' }}_size=${{ inputs.size_level || 'small' }}_res=${{ inputs.resolution || '1080p' }}_iters=${{ inputs.iterations || 'none' }}_seed=${{ inputs.fixture_seed || '533' }}_opt=${{ inputs.optimized && 'true' || 'false' }}
 
 jobs:
   server:
@@ -155,6 +166,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ inputs.environment || 'loadtest' }}
+    permissions:
+      contents: read
+      packages: read
     env:
       SERVER_NAME: immich-server-${{ github.run_id }}
       SIGNAL_PORT: "5000"
@@ -162,6 +176,26 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Record run parameters
         run: python3 scripts/record_run_params.py --role server --output results/run-params.json --summary
+      - name: Pull Immich image
+        env:
+          OPTIMIZED: ${{ inputs.optimized && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^IMMICH_VERSION=//p' .env.example)"
+          image="ghcr.io/immich-app/immich-server:$version"
+          if [ "$OPTIMIZED" = true ]; then
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/immich-server:$version-optimization-hypothesis-1"
+            echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          fi
+          if ! docker pull --quiet "$image"; then
+            echo "::error::Cannot pull $image. For optimized runs, run the Build optimized Immich image workflow first."
+            exit 1
+          fi
+          echo "IMMICH_IMAGE=$image" >> "$GITHUB_ENV"
+          jq -n --arg image "$image" --argjson optimized "$OPTIMIZED" \
+            --arg digest "$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")" \
+            '{$image, $digest, $optimized}' > results/immich-image.json
+          cat results/immich-image.json
       - uses: tailscale/github-action@99a8333667fff04fdd6cffb46dfd409f8329a7bf # v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}

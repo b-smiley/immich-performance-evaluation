@@ -123,13 +123,15 @@ dict(pair.split("=", 1) for pair in name.split("_")[1:])
 | `res` | `resolution` |
 | `iters` | `iterations` (`none` when not set) |
 | `seed` | `fixture_seed` |
+| `opt` | `optimized` |
 
 `dur` always records the input as given, but k6 ignores it when `iters` is not
 `none`. Account for this when grouping results by duration.
 
 Earlier artifacts use `vus=` instead of `uploads=`, `users=`, and `think=`. Those
 runs paused for 1 second after each upload, with one account. Artifacts without
-`cores=` had no CPU limit and used the runner's 4 cores.
+`cores=` had no CPU limit and used the runner's 4 cores. Artifacts without `opt=`
+ran stock Immich.
 
 Input values may only contain letters, digits, and `.`, so the workflow fails
 at its first step for any other value.
@@ -237,6 +239,9 @@ still waiting have empty times. `scripts/aggregate_results.py` turns it into the
 steady thumbnail rate and the other thumbnail columns.
 
 `fixture-manifest.json` lists the fixture files the run uploaded, with their sizes.
+
+`immich-image.json`, in the server artifact, records the Immich server image the
+run used, its digest, and `optimized`.
 
 `cpu-limits.json`, in the server artifact, records the cores applied to
 `immich-server`, `database`, and `redis`. The workflow fails if they differ from

@@ -1,2 +1,3 @@
-run_order,notes,duration,concurrent_uploads,users,think_time_seconds,cpu_cores,photo_ratio,size_level,resolution
-1,Short run to check the batch workflow. photo_ratio is blank on purpose to test defaults,30s,1,1,0,4,,small,1080p
+run_order,notes,duration,concurrent_uploads,users,think_time_seconds,cpu_cores,photo_ratio,size_level,resolution,optimized
+1,Short run to check the batch workflow. photo_ratio is blank on purpose to test defaults,30s,1,1,0,4,,small,1080p,false
+2,Checks the optimized image is pulled and used. Photo-only because the patch only changes photo thumbnails,30s,1,1,0,4,1.0,small,1080p,true

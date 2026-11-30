@@ -54,6 +54,7 @@ CHECKS = {
     "iterations": (lambda v: is_at_least(1, v), "a whole number of at least 1"),
     "fixture_seed": (lambda v: is_at_least(0, v), "a whole number"),
     "drain_timeout_seconds": (lambda v: is_at_least(0, v), "a whole number"),
+    "optimized": (lambda v: v in ("true", "false"), "true or false"),
 }
 
 
