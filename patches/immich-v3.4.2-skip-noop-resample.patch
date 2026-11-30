@@ -1,0 +1,75 @@
+diff --git a/server/src/repositories/media.repository.spec.ts b/server/src/repositories/media.repository.spec.ts
+index 02f413b..da8758d 100644
+--- a/server/src/repositories/media.repository.spec.ts
++++ b/server/src/repositories/media.repository.spec.ts
+@@ -60,6 +60,11 @@ const buildTestQuadImage = async () => {
+   return image.png().toBuffer();
+ };
+ 
++const buildTestBitmap = () =>
++  sharp({ create: { width: 1440, height: 1080, channels: 3, background: { r: 10, g: 200, b: 30 } } })
++    .raw()
++    .toBuffer({ resolveWithObject: true });
++
+ describe(MediaRepository.name, () => {
+   let sut: MediaRepository;
+ 
+@@ -320,6 +325,32 @@ describe(MediaRepository.name, () => {
+     });
+   });
+ 
++  describe('transform', () => {
++    it('should return the input when it already fits', async () => {
++      const image = await buildTestBitmap();
++      await expect(sut['transform'](image, { size: 1440, fit: 'inside' })).resolves.toBe(image);
++      await expect(sut['transform'](image, { size: 1080, fit: 'outside' })).resolves.toBe(image);
++    });
++
++    it('should resize when the image is larger than the target', async () => {
++      const image = await buildTestBitmap();
++      const inside = await sut['transform'](image, { size: 100, fit: 'inside' });
++      const outside = await sut['transform'](image, { size: 250, fit: 'outside' });
++      expect([inside.info.width, inside.info.height]).toEqual([100, 75]);
++      expect([outside.info.width, outside.info.height]).toEqual([333, 250]);
++    });
++
++    it('should still apply edits when the image fits', async () => {
++      const image = await buildTestBitmap();
++      const result = await sut['transform'](image, {
++        size: 1440,
++        fit: 'inside',
++        edits: [{ action: AssetEditAction.Rotate, parameters: { angle: 90 } }],
++      });
++      expect([result.info.width, result.info.height]).toEqual([1080, 1440]);
++    });
++  });
++
+   describe('generateThumbnail', () => {
+     it('should process random Authentik thumbnail image', async () => {
+       const response = await fetch(
+diff --git a/server/src/repositories/media.repository.ts b/server/src/repositories/media.repository.ts
+index 9f847a1..d9e2c25 100644
+--- a/server/src/repositories/media.repository.ts
++++ b/server/src/repositories/media.repository.ts
+@@ -217,7 +217,7 @@ export class MediaRepository {
+   /* Resamples in linear light; averaging gamma-encoded values darkens the result and loses detail. `colorspace`
+    * always has a sRGB transfer function and scRGB applies no primaries matrix, so linearising as sRGB is exact. */
+   private transform(image: Bitmap, { size, fit = 'outside', edits = [] }: TransformOptions): Promise<Bitmap> {
+-    if (!size && edits.length === 0) {
++    if (edits.length === 0 && (!size || this.fits(image, size, fit))) {
+       return Promise.resolve(image);
+     }
+ 
+@@ -227,6 +227,12 @@ export class MediaRepository {
+       .toBuffer({ resolveWithObject: true });
+   }
+ 
++  /** True when `resize` with `withoutEnlargement` would leave the image unchanged. */
++  private fits({ info }: Bitmap, size: number, fit: 'inside' | 'outside') {
++    const edge = fit === 'inside' ? Math.max(info.width, info.height) : Math.min(info.width, info.height);
++    return edge <= size;
++  }
++
+   private raw({ data, info: raw }: Bitmap) {
+     return sharp(data, { raw, limitInputChannels: false, limitInputPixels: false, unlimited: true });
+   }
