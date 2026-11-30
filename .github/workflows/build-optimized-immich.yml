@@ -1,0 +1,62 @@
+name: Build optimized Immich image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build, check and push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      IMMICH_VERSION: v3.4.2
+      PATCH: patches/immich-v3.4.2-skip-noop-resample.patch
+      STOCK_IMAGE: ghcr.io/immich-app/immich-server:v3.4.2
+    steps:
+      - name: Check out patch
+        timeout-minutes: 2
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Name image
+        run: |
+          # GHCR names must be lowercase; the owner may not be.
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/immich-server:v3.4.2-optimization-hypothesis-1" >> "$GITHUB_ENV"
+
+      - name: Clone and patch Immich
+        timeout-minutes: 5
+        run: |
+          git clone --quiet --depth 1 --branch "$IMMICH_VERSION" https://github.com/immich-app/immich.git immich
+          git -C immich apply "$GITHUB_WORKSPACE/$PATCH"
+
+      - name: Build image
+        timeout-minutes: 60
+        run: |
+          docker build --platform linux/amd64 --file immich/server/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --tag "$IMAGE" immich
+
+      - name: Check thumbnails match stock Immich
+        timeout-minutes: 10
+        run: |
+          docker pull --quiet "$STOCK_IMAGE"
+          quality() {
+            docker run --rm --entrypoint node -v "$PWD/scripts:/scripts:ro" -v "$RUNNER_TEMP/quality:/q" \
+              "$1" /scripts/thumbnail-quality.mjs "${@:2}"
+          }
+          quality "$STOCK_IMAGE" inputs /q/in
+          quality "$STOCK_IMAGE" render /q/in /q/stock
+          quality "$IMAGE" render /q/in /q/patched
+          quality "$IMAGE" compare /q/stock /q/patched
+
+      - name: Push image
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
