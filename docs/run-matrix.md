@@ -204,7 +204,7 @@ Every run uses these constants:
 | `think_time_seconds` | `0` |
 | `size_level` | `small` |
 | `resolution` | `4k` |
-| `drain_timeout_seconds` | `600` |
+| `drain_timeout_seconds` | `300` |
 
 `optimized` is `false` except in the 9 optimized runs.
 
@@ -317,10 +317,11 @@ share that time, so the default fits runs of up to about 10 minutes. For longer
 runs, lower the limit with the workflow's `drain_timeout_seconds` input or raise
 the wait in `.github/workflows/immich-load-test.yml`.
 
-Phase 2 caps catch-up at 600 seconds. Phase 1 already identified thumbnail
+Phase 2 caps catch-up at 300 seconds. Phase 1 already identified thumbnail
 generation as the bottleneck, so Phase 2 measures the steady thumbnail rate rather
-than the full catch-up time, and 600 seconds after the load is enough to measure
-it. The cap also keeps the batch's GitHub Actions time down.
+than the full catch-up time. No queue emptied within 600 seconds in the first
+Phase 2 runs, and 300 seconds still leaves the photo-only rows minutes of steady
+thumbnail work to measure. The cap also keeps the batch's GitHub Actions time down.
 `scripts/aggregate_results.py` measures that rate from each run's per-asset
 timeline while the thumbnail queue still has a backlog and metadata extraction has
 finished. For a run that hits the cap, it also reports a projected catch-up time:

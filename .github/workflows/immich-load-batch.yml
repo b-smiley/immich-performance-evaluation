@@ -73,8 +73,8 @@ jobs:
     strategy:
       # A failed row still leaves the remaining rows to run.
       fail-fast: false
-      # Only one load test at a time, so runs cannot share hardware.
-      max-parallel: 1
+      # Each load test gets its own runner VMs; 3 at a time keeps API polling well under its limit.
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       GH_TOKEN: ${{ github.token }}
