@@ -1,8 +1,8 @@
 # Batch load test runs
 
-The `Immich load batch` workflow runs `Immich load test` once per row of a CSV, one
-at a time and in file order. Each row is its own workflow run with its own run ID, so
-artifacts and `scripts/aggregate_results.py` work the same as for a manual run.
+The `Immich load batch` workflow runs `Immich load test` once per row of a CSV, up
+to three at a time, starting in file order. Each row is its own workflow run with
+its own run ID, so artifacts and `scripts/aggregate_results.py` work the same as for a manual run.
 
 ## Running a batch
 
