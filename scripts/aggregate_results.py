@@ -555,11 +555,19 @@ def main() -> int:
     rows = []
     curves = []
     for run_id in sorted(artifacts, key=int):
+        client = artifacts[run_id].get("client")
+        if client is None or not (client / "k6-summary.json").is_file():
+            # The batch retries a run that failed before k6 started, so it has no results.
+            warn(f"skipping run {run_id}: k6 never ran")
+            continue
         factors, metrics = load_run(run_id, artifacts[run_id])
         factor_columns += [name for name in factors if name not in factor_columns]
         queue_names.update(metrics["peak_backlog"])
         curves += [{"run_id": run_id, **point} for point in metrics.pop("curve")]
         rows.append({**factors, **metrics})
+    if not rows:
+        print(f"Error: no run in {args.runs_dir} has k6 results.", file=sys.stderr)
+        return 1
     backlog_columns = [f"peak_backlog_{name}" for name in sorted(queue_names)]
     for row in rows:
         peaks = row.pop("peak_backlog")
