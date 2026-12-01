@@ -28,7 +28,7 @@ env:
   DRY_RUN_SLEEP_SECONDS: "30"
   # Poll interval, chosen to stay well under the GITHUB_TOKEN limit of 1,000 requests an hour.
   POLL_SECONDS: "30"
-  DIRECT_PATH_RETRIES: "3"
+  ROW_RETRIES: "3"
 
 jobs:
   plan:
@@ -92,8 +92,9 @@ jobs:
           echo "Row $ROW finished at $(date --utc +%FT%TZ)"
           echo "| $ROW | $LABELS | \`$ROW_INPUTS\` | $(date --utc +%FT%TZ) |" >> "$GITHUB_STEP_SUMMARY"
 
-      # A load test needs a direct path between its runners and stops early without
-      # one, so that case is retried on fresh runners before the row fails.
+      # A load test that fails before k6 starts (no direct path between its runners,
+      # a registry error, a runner fault) has no results, so it is retried on fresh
+      # runners before the row fails. Failures that would repeat are not retried.
       - name: Run load test
         id: dispatch
         if: ${{ !inputs.dry_run }}
@@ -142,16 +143,25 @@ jobs:
             done
           }
 
-          for attempt in $(seq 0 "$DIRECT_PATH_RETRIES"); do
+          for attempt in $(seq 0 "$ROW_RETRIES"); do
             dispatch
             wait_for_run
             [ "$conclusion" = success ] && exit 0
-            no_direct_path="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
-              --jq '[.jobs[].steps[]? | select(.name == "Wait for direct path" and .conclusion == "failure")] | length')"
-            if [ "$no_direct_path" = 0 ] || [ "$attempt" = "$DIRECT_PATH_RETRIES" ]; then
+            # Retry only a failed run whose k6 never started, so it uploaded nothing. Skip
+            # bad parameters and a missing image, which would fail the same way again.
+            retry=no
+            if [ "$conclusion" = failure ]; then
+              retry="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" --jq '
+                [.jobs[].steps[]?]
+                | if any(.[]; .name == "Run k6" and (.conclusion // "skipped") != "skipped")
+                    or any(.[]; (.name == "Record run parameters" or .name == "Pull Immich image")
+                      and .conclusion == "failure")
+                  then "no" else "yes" end')"
+            fi
+            if [ "$retry" != yes ] || [ "$attempt" = "$ROW_RETRIES" ]; then
               exit 1
             fi
-            echo "Row $ROW had no direct path between its runners; retry $(( attempt + 1 )) of $DIRECT_PATH_RETRIES."
+            echo "Row $ROW failed before k6 started; retry $(( attempt + 1 )) of $ROW_RETRIES."
           done
 
       # A cancelled or timed-out row must not leave its load test running, or the next row would overlap it.

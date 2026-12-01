@@ -187,10 +187,15 @@ jobs:
             image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/immich-server:$version-optimization-hypothesis-1"
             echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           fi
-          if ! docker pull --quiet "$image"; then
-            echo "::error::Cannot pull $image. For optimized runs, run the Build optimized Immich image workflow first."
-            exit 1
-          fi
+          # Registries briefly refuse pulls under load, so a failure is retried before giving up.
+          for attempt in 1 2 3; do
+            docker pull --quiet "$image" && break
+            if [ "$attempt" = 3 ]; then
+              echo "::error::Cannot pull $image. For optimized runs, run the Build optimized Immich image workflow first."
+              exit 1
+            fi
+            sleep 30
+          done
           echo "IMMICH_IMAGE=$image" >> "$GITHUB_ENV"
           jq -n --arg image "$image" --argjson optimized "$OPTIMIZED" \
             --arg digest "$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")" \
@@ -249,6 +254,14 @@ jobs:
             --photo-ratio "$PHOTO_RATIO"
           mkdir -p results
           df -h > results/df-before.txt
+      - name: Pull stack images
+        run: |
+          for attempt in 1 2 3; do
+            docker compose pull --quiet && exit 0
+            echo "Pull attempt $attempt failed."
+            [ "$attempt" = 3 ] || sleep 30
+          done
+          exit 1
       - name: Start Immich and monitoring
         run: docker compose up -d
       - name: Wait for Immich
@@ -297,6 +310,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     environment: ${{ inputs.environment || 'loadtest' }}
+    permissions:
+      actions: read
+      contents: read
     env:
       SERVER_NAME: immich-server-${{ github.run_id }}
       SIGNAL_PORT: "5000"
@@ -325,12 +341,23 @@ jobs:
           echo "K6_PROMETHEUS_RW_SERVER_URL=http://${server_ip}:9090/api/v1/write" >> "$GITHUB_ENV"
       - name: Wait for remote Immich
         timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in $(seq 1 360); do
             if curl --fail --silent --show-error \
               --connect-timeout 5 --max-time 10 \
               "${IMMICH_URL}/api/server/ping"; then
               exit 0
+            fi
+            # Stop early if the server job failed, so the batch can retry the row sooner.
+            if (( attempt % 6 == 0 )); then
+              server="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+                --jq '.jobs[] | select(.name == "server") | .conclusion' || true)"
+              if [ "$server" = failure ]; then
+                echo "The server job failed before Immich was ready." >&2
+                exit 1
+              fi
             fi
             sleep 5
           done

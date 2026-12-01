@@ -80,11 +80,19 @@ review. Anyone with write access can still start a load test on `main` against
 - **Long fixture generation can fail a row.** The server waits 45 minutes for the
   client, and large videos can take up to about 30 of those to generate. See
   [background job catch-up](run-matrix.md#background-job-catch-up).
-- **A row without a direct path is retried.** Uploads must not go through a Tailscale
-  relay, so each load test stops within about 2 minutes of both runners joining if no
-  direct path forms (the **Wait for direct path** step). The batch then dispatches that
-  row again on fresh runners, up to `DIRECT_PATH_RETRIES` (3) times, before failing it.
-  A retried row starts later than its place in the run order. Each run records its
-  runner's `host` (kernel, cloud and region) in `run-params.json`.
+- **A row that fails before k6 starts is retried.** Such a run uploaded nothing, so it
+  has no results. Causes include no direct path between the runners (uploads must not
+  go through a Tailscale relay, so each load test stops within about 2 minutes without
+  one), a registry refusing image pulls (each pull is tried 3 times first), or a runner
+  fault. The client stops waiting as soon as the server job fails. The batch then
+  dispatches the row again on fresh runners, up to `ROW_RETRIES` (3) times, before
+  failing it. Invalid run parameters and a missing optimized image are not retried, nor
+  is a run someone cancelled. A retried row starts later than its place in the run
+  order. Each run records its runner's `host` (kernel, cloud and region) in
+  `run-params.json`.
+- **Failed attempts are left out of the results.** Their artifacts are still uploaded
+  for diagnosis, but `scripts/aggregate_results.py` skips any run without
+  `k6-summary.json` and prints a warning naming it, so a batch's artifacts can be
+  aggregated as downloaded.
 - **Row start order isn't guaranteed by GitHub.** GitHub documents the order matrix
   jobs are created, not the order they start. Check the recorded order after a batch.
