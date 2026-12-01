@@ -85,7 +85,7 @@ review. Anyone with write access can still start a load test on `main` against
   go through a Tailscale relay, so each load test stops within about 2 minutes without
   one), a registry refusing image pulls (each pull is tried 3 times first), or a runner
   fault. The client stops waiting as soon as the server job fails. The batch then
-  dispatches the row again on fresh runners, up to `ROW_RETRIES` (3) times, before
+  dispatches the row again on fresh runners, up to `ROW_RETRIES` (8) times, before
   failing it. Invalid run parameters and a missing optimized image are not retried, nor
   is a run someone cancelled. A retried row starts later than its place in the run
   order. Each run records its runner's `host` (kernel, cloud and region) in
