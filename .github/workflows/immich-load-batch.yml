@@ -28,7 +28,7 @@ env:
   DRY_RUN_SLEEP_SECONDS: "30"
   # Poll interval, chosen to stay well under the GITHUB_TOKEN limit of 1,000 requests an hour.
   POLL_SECONDS: "30"
-  ROW_RETRIES: "3"
+  ROW_RETRIES: "8"
 
 jobs:
   plan:

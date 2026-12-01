@@ -91,16 +91,16 @@ class PhotoEncoder:
         # Fully random 16-bit rows are incompressible.
         return low, round(self.width * self.height * 6 * 0.99)
 
-    def encode(self, output_stem: Path, target: int, seed: int) -> tuple[Path, dict[str, object]]:
+    def encode(self, output_stem: Path, target: int, seed: int, ceiling: int) -> tuple[Path, dict[str, object]]:
         jpeg_path = output_stem.with_suffix(".jpg")
         if target <= self.jpeg(jpeg_path, 2, 100, seed):
-            return jpeg_path, self._fit_jpeg(jpeg_path, target, seed)
+            return jpeg_path, self._fit_jpeg(jpeg_path, target, seed, ceiling)
         jpeg_path.unlink()
         bit_depth = 8 if target <= self.width * self.height * 3 * 0.97 else 16
         png_path = output_stem.with_suffix(".png")
         return png_path, self._fit_png(png_path, target, seed, bit_depth)
 
-    def _fit_jpeg(self, output: Path, target: int, seed: int) -> dict[str, object]:
+    def _fit_jpeg(self, output: Path, target: int, seed: int, ceiling: int) -> dict[str, object]:
         # Size grows with noise at the best quality, and shrinks as the
         # quantiser rises at zero noise; search whichever axis brackets target.
         if target >= self.jpeg(output, 2, 0, seed):
@@ -114,8 +114,11 @@ class PhotoEncoder:
         while low <= high:
             middle = (low + high) // 2
             size = size_of(middle)
-            if best is None or abs(size - target) < abs(best[1] - target):
-                best = (middle, size)
+            # One noise step can jump 0.2MB at 4k, so the closest size may be in the next
+            # size level; prefer the closest one below the level's ceiling.
+            rank = (abs(size) >= ceiling, abs(size - target))
+            if best is None or rank < best[1]:
+                best = (middle, rank)
             if size < target:
                 low = middle + 1
             else:
@@ -204,12 +207,12 @@ class VideoEncoder:
         probe.unlink()
         return low, sys.maxsize
 
-    def encode(self, output_stem: Path, target: int, seed: int) -> tuple[Path, dict[str, object]]:
+    def encode(self, output_stem: Path, target: int, seed: int, ceiling: int) -> tuple[Path, dict[str, object]]:
         output = output_stem.with_suffix(".mp4")
         frames = max(1, round(target * 8 / self.bitrate * FPS))
         for _ in range(4):
             size = self.mp4(output, frames, seed)
-            if abs(size - target) <= target * SIZE_TOLERANCE:
+            if abs(size - target) <= target * SIZE_TOLERANCE and size < ceiling:
                 break
             frames = max(1, round(frames * target / size))
         return output, {
@@ -271,7 +274,9 @@ def generate_pool(
                 return previous
 
         print(f"Generating {stem} (target {target / MB:.2f}MB)", flush=True)
-        path, details = encoder.encode(output_dir / stem, target, file_seed(seed, kind, resolution, size_level, index))
+        path, details = encoder.encode(
+            output_dir / stem, target, file_seed(seed, kind, resolution, size_level, index), nominal_high
+        )
         size = path.stat().st_size
         if not nominal_low <= size < nominal_high:
             raise SystemExit(
