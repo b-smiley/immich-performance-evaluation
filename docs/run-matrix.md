@@ -242,6 +242,52 @@ gh workflow run immich-load-batch.yml --ref main -f matrix_file=phase2.csv -f dr
 Check the job summaries, then run it again with `dry_run=false`. Rows run in file
 order, which matches `run_order`.
 
+## Optimization comparison: 45 blocked runs
+
+Phase 2 has three replicates per condition, which leaves wide confidence intervals
+for its optimized and cores comparisons. This batch repeats one photo-only
+condition 15 times for each of three run types:
+
+| Run type (`notes`) | `cpu_cores` | `optimized` |
+|---|---|---|
+| `baseline` | 1 | `false` |
+| `optimized` | 1 | `true` |
+| `cores-comparison` | 4 | `false` |
+
+Every run uses these constants:
+
+| Input | Value |
+|---|---|
+| `duration` | `2m` |
+| `concurrent_uploads` | `100` (k6 virtual users) |
+| `users` | `1` |
+| `think_time_seconds` | `0` |
+| `photo_ratio` | `1.0` |
+| `size_level` | `small` |
+| `resolution` | `4k` |
+| `drain_timeout_seconds` | `300` |
+
+The runs are in 15 blocks of three. Each block has one run of each type, in a
+random order. The batch starts up to three rows at a time in file order, so a
+block's runs usually run together, and drift over the batch's hours affects all
+three types alike. `replicate` is the block number.
+
+The generator uses Python's `random.Random` with fixed seed `20261203`. Keep the
+checked-in [`experiments/optimization-comparison.csv`](../experiments/optimization-comparison.csv)
+as the run record, and regenerate it with:
+
+```bash
+python3 scripts/generate_optimization_comparison.py
+```
+
+Run it like Phase 2, with `matrix_file=optimization-comparison.csv` and a dry run
+first. Compare the run types with:
+
+```bash
+python3 scripts/analyze_results.py results.csv \
+  --compare optimized --compare cpu_cores --comparisons-output comparisons.csv
+```
+
 ## Machine learning scope
 
 Machine learning is disabled through `config/immich-config.json`, and the
