@@ -1,0 +1,6 @@
+# For the result analysis scripts only; the load-test tooling uses the standard library.
+# analyze_results.py, summarize_analysis.py and explore_results.py: confidence intervals and Welch t-tests.
+# 1.11 is the first version whose ttest_ind results have df and confidence_interval().
+scipy>=1.11
+# explore_results.py plots.
+matplotlib>=3.8
