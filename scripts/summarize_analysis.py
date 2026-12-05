@@ -47,8 +47,8 @@ verdict:
                                   the difference is not significant
 
   A CI that excludes 0 is the same decision as Welch's t-test at that level.
-  The confidence level is not stored in the file, so it is worked out from each
-  row's CI, critical value and degrees of freedom.
+  The confidence level is read from the confidence column when present, or
+  worked out from each row's CI, critical value and degrees of freedom.
 
 The console table rounds numbers for reading; the -o CSV keeps full precision.
 """
@@ -85,15 +85,18 @@ def number(row: dict, column: str) -> float | None:
 
 
 def confidence_of(row: dict) -> float | None:
-    """The CI's confidence level, worked out from its half-width, se_diff and df."""
+    """The CI's confidence level, read from the row or worked out from its half-width, se_diff and df."""
+    stored = number(row, "confidence")
+    if stored is not None and 0 < stored < 1:
+        return stored
     diff, high, se = number(row, "diff"), number(row, "ci_high"), number(row, "se_diff")
     if diff is None or high is None or not se:
         return None
     critical = (high - diff) / se
     if row.get("method") == "z":
-        return round(float(2 * stats.norm.cdf(critical) - 1), 3)
+        return round(float(2 * stats.norm.cdf(critical) - 1), 6)
     df = number(row, "df")
-    return round(float(2 * stats.t.cdf(critical, df) - 1), 3) if df else None
+    return round(float(2 * stats.t.cdf(critical, df) - 1), 6) if df else None
 
 
 # ---------------------------------------------------------------------------
