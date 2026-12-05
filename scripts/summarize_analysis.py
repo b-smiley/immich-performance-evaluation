@@ -99,20 +99,26 @@ def confidence_of(row: dict) -> float | None:
 # ---------------------------------------------------------------------------
 # Verdicts
 # ---------------------------------------------------------------------------
-def labels(rows: list[dict], factors: list[str]) -> list[str]:
-    """Label each row's comparison with the shared factors that vary between its twin sets."""
-    varying: dict[str, list[str]] = {}
-    for factor in dict.fromkeys(row["compared_factor"] for row in rows):
-        group = [row for row in rows if row["compared_factor"] == factor]
-        varying[factor] = [
+def labels(rows: list[dict], factors: list[str], varying: list[str] | None = None) -> list[str]:
+    """Label each row's comparison with shared factors that vary across the comparisons."""
+    if varying is None:
+        varying = [
             column for column in factors
-            if column != factor and len({row[column] for row in group}) > 1
+            if len({
+                *{row[column] for row in rows if row.get(column, "") != ""},
+                *(v for row in rows if row["compared_factor"] == column for v in (row["level_a"], row["level_b"])),
+            }) > 1
         ]
+    varying_set = set(varying)
     result = []
     for row in rows:
         factor = row["compared_factor"]
         label = f"{factor}: a={row['level_a']} -> b={row['level_b']}"
-        shared = ", ".join(f"{column}={row[column]}" for column in varying[factor])
+        shared = ", ".join(
+            f"{column}={row[column]}"
+            for column in factors
+            if column != factor and column in varying_set and row.get(column, "") != ""
+        )
         result.append(f"{label} ({shared})" if shared else label)
     return result
 
@@ -142,11 +148,13 @@ def verdict(row: dict, confidence: float | None, levels: int) -> tuple[str, str 
     return "significant", direction
 
 
-def summarize_rows(rows: list[dict], factors: list[str]) -> tuple[list[dict], set[float]]:
+def summarize_rows(
+    rows: list[dict], factors: list[str], varying: list[str] | None = None
+) -> tuple[list[dict], set[float]]:
     """Return (summary rows with verdicts, confidence levels seen) for comparison rows."""
     summary = []
     confidences: set[float] = set()
-    for row, label, levels in zip(rows, labels(rows, factors), level_counts(rows, factors)):
+    for row, label, levels in zip(rows, labels(rows, factors, varying=varying), level_counts(rows, factors)):
         confidence = confidence_of(row)
         if confidence is not None:
             confidences.add(confidence)
@@ -178,13 +186,21 @@ def fmt(value: float | None) -> str:
 
 def print_table(rows: list[dict], confidences: set[float]) -> None:
     level = "/".join(f"{c * 100:g}%" for c in sorted(confidences))
-    header = ["metric", "mean A", "mean B", "diff", "change", "CI low", "CI high", "p", "verdict"]
+    show_holm = any(
+        row["p_holm"] is not None and row["p_value"] is not None and row["p_holm"] != row["p_value"]
+        for row in rows
+    )
+    header = [
+        "metric", "mean A", "mean B", "diff", "change", "CI low", "CI high", "p",
+        *(["p_holm"] if show_holm else []), "verdict",
+    ]
     table = [
         [
             row["metric"], fmt(row["mean_a"]), fmt(row["mean_b"]), fmt(row["diff"]),
             "" if row["diff_pct"] is None else f"{row['diff_pct']:+.1f}%",
             fmt(row["ci_low"]), fmt(row["ci_high"]),
             "" if row["p_value"] is None else f"{row['p_value']:.3g}",
+            *([] if not show_holm else ["" if row["p_holm"] is None else f"{row['p_holm']:.3g}"]),
             row["verdict"] + (f", {row['direction']}" if row["direction"] else ""),
         ]
         for row in rows

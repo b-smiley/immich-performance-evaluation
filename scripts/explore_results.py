@@ -97,6 +97,8 @@ def menu(title: str, options: list[tuple[str, str]], back: bool = True) -> str:
 
 def pick(title: str, items: list[str]) -> str | None:
     """Choose one item by number or exact name; None means back."""
+    if not items:
+        return None
     choice = menu(title, [(item, item) for item in items])
     return None if choice == "b" else choice
 
@@ -233,14 +235,18 @@ def confidence_table(state: State) -> None:
 
 
 def compare(state: State) -> None:
-    factor = pick("Compare conditions that differ only in:", state.varying())
+    varying = state.varying()
+    if not varying:
+        print("\nOnly one condition matches the current filters, so there is nothing to compare.")
+        return
+    factor = pick("Compare conditions that differ only in:", varying)
     if factor is None:
         return
     rows, untested = comparison_rows(state.conditions, state.factors, state.metrics, factor, state.confidence)
     if not rows:
         print(f"\nNo conditions differ only in {factor}, so there is nothing to compare.")
         return
-    summary, confidences = summarize_rows(rows, state.factors)
+    summary, confidences = summarize_rows(rows, state.factors, varying=varying)
     print_table(summary, confidences)
     if untested:
         print(f"{untested} comparison(s) had fewer than 2 runs on a side or no variance, so were not tested.")
@@ -316,7 +322,7 @@ def width_for(labels: list[str]) -> float:
 def finish(state: State, fig, stem: str) -> None:
     fig.tight_layout()
     path = state.save_path(stem, ".png")
-    fig.savefig(path)
+    fig.savefig(path, bbox_inches="tight", pad_inches=0.2)
     plt.close(fig)
     print(f"\nSaved {path}")
     if ask("Open it? [y/N]: ").lower() == "y":
@@ -449,15 +455,21 @@ def plot_vs_factor(state: State) -> None:
     ax.set_xlabel(factor)
     ax.set_ylabel(axis_label(metric))
     ax.grid(axis="x", visible=False)
-    if len(lines) > 1:
-        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1), fontsize=9)
-    # Direct labels too, for up to 4 lines, unless two line ends are close enough to collide.
+    # Direct labels instead of a legend for up to 4 lines, unless two line ends are close enough to collide.
     low_y, high_y = ax.get_ylim()
     gap = 0.05 * (high_y - low_y)
     by_y = sorted(ends, key=lambda end: end[1])
-    if 1 < len(ends) <= 4 and all(b[1] - a[1] > gap for a, b in zip(by_y, by_y[1:])):
+    direct_labels = 1 < len(ends) <= 4 and all(b[1] - a[1] > gap for a, b in zip(by_y, by_y[1:]))
+    if direct_labels:
+        low_x, high_x = ax.get_xlim()
+        if log:
+            ax.set_xlim(right=high_x * (high_x / low_x) ** 0.12)
+        else:
+            ax.set_xlim(right=high_x + 0.12 * ((high_x - low_x) or 1))
         for x, y, name in ends:
             ax.annotate(name, (x, y), xytext=(8, 0), textcoords="offset points", va="center", fontsize=9, color=INK)
+    elif len(lines) > 1:
+        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1), fontsize=9)
     titles(state, ax, f"{metric} by {factor}", f"Mean and {conf_tag(state)}% confidence interval per condition")
     finish(state, fig, f"vs_{factor}_{metric}_{conf_tag(state)}")
 
@@ -485,7 +497,9 @@ def settings(state: State) -> None:
         ]
         if any("cpu_model_flag" in run for run in state.all_runs):
             options.append(("flagged", "Exclude CPU-flagged runs (now " + ("on" if state.exclude_flagged else "off") + ")"))
-        options.append(("filter", "Add a filter (keep runs with factor = value)"))
+        remaining_filters = [f for f in state.varying(state.all_runs) if f not in state.filters]
+        if remaining_filters:
+            options.append(("filter", "Add a filter (keep runs with factor = value)"))
         if state.filters:
             options.append(("clear", "Clear filters (" + ", ".join(f"{f}={v}" for f, v in state.filters.items()) + ")"))
         choice = menu(f"Settings | {state.status()}", options)
@@ -511,7 +525,7 @@ def settings(state: State) -> None:
                 print("That leaves no runs, so it was turned off again.")
                 state.exclude_flagged = False
         elif choice == "filter":
-            factor = pick("Filter on factor:", [f for f in state.varying(state.all_runs) if f not in state.filters])
+            factor = pick("Filter on factor:", remaining_filters)
             if factor:
                 values = sorted({run[factor] for run in state.runs}, key=lambda v: sort_key((v,)))
                 value = pick(f"Keep runs where {factor} is:", values)
