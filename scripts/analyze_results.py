@@ -3,14 +3,15 @@
 
 Usage (from the repository root; needs SciPy: pip install -r requirements.txt):
 
-  python scripts/analyze_results.py RESULTS_CSV [-o CI_CSV] [--confidence 0.95]
+  python scripts/analyze_results.py RESULTS_CSV [-o CI_CSV | --no-ci] [--confidence 0.95]
       [--metric M ... | --all-metrics] [--exclude-flagged]
-      [--compare FACTOR ... --comparisons-output COMPARISONS_CSV]
+      [--compare FACTOR ... [--comparisons-output COMPARISONS_CSV]]
 
 RESULTS_CSV is the per-run CSV from aggregate_results.py (without --group). The
-confidence-interval table goes to CI_CSV, or to the terminal without -o. Each
---compare FACTOR adds Welch t-tests between conditions that differ only in FACTOR,
-written to COMPARISONS_CSV. Pass that file to summarize_analysis.py for verdicts.
+confidence-interval table goes to CI_CSV, to the terminal without -o, or is skipped
+with --no-ci. Each --compare FACTOR adds Welch t-tests between conditions that
+differ only in FACTOR, written to COMPARISONS_CSV (or stdout if -o or --no-ci is
+set). Pass that file to summarize_analysis.py for verdicts.
 
 Reproducing results/comparisons_95.csv and results/comparisons_90.csv:
   Start from results/results.csv (see download_batch.py for how it was made). The
@@ -56,13 +57,10 @@ KEY_METRICS = [
     "database_cpu_mean_pct", "catch_up_database_cpu_mean_pct",
     "redis_cpu_mean_pct", "catch_up_redis_cpu_mean_pct",
 ]
-# At or below this many values, use the t-distribution; above it, the normal distribution.
-T_MAX_N = 30
-
 CI_STATS = ["n", "mean", "std", "se", "method", "df", "critical_value", "ci_low", "ci_high", "run_ids"]
 COMPARISON_STATS = [
     "level_a", "level_b", "n_a", "n_b", "mean_a", "mean_b", "diff", "diff_pct", "se_diff",
-    "method", "df", "statistic", "p_value", "p_holm", "ci_low", "ci_high",
+    "method", "df", "statistic", "p_value", "p_holm", "confidence", "ci_low", "ci_high",
 ]
 
 EPILOG = f"""\
@@ -90,8 +88,8 @@ confidence-interval columns (one row per condition and metric):
   n                runs with a value for this metric
   mean, std        sample mean and sample standard deviation (n - 1)
   se               std / sqrt(n)
-  method           t (df = n - 1) if n <= {T_MAX_N}, else z; empty if n is 1
-  critical_value   two-sided t or z value for --confidence, from scipy.stats
+  method           t (df = n - 1); empty if n is 1
+  critical_value   two-sided t value for --confidence, from scipy.stats
   ci_low, ci_high  mean -/+ critical_value * se
   run_ids          the runs counted, separated by ;
 
@@ -105,11 +103,12 @@ comparison columns (--compare FACTOR; one row per pair of levels and metric):
   n_a .. mean_b    n and mean on each side
   diff, diff_pct   mean_b - mean_a, and diff / mean_a x 100
   se_diff          sqrt(std_a^2 / n_a + std_b^2 / n_b)
-  method, df       t with Welch-Satterthwaite df, or z if both n > {T_MAX_N}
+  method, df       t with Welch-Satterthwaite df
   statistic        diff / se_diff
   p_value          two-sided p-value
   p_holm           Holm-Bonferroni adjusted p over all level pairs in the same
                    twin set and metric; equals p_value when there are 2 levels
+  confidence       confidence level used for the interval
   ci_low, ci_high  confidence interval for diff
   Test cells are empty when a side has fewer than 2 values or se_diff is 0.
 """
@@ -118,10 +117,10 @@ comparison columns (--compare FACTOR; one row per pair of levels and metric):
 # ---------------------------------------------------------------------------
 # Distributions (scipy.stats) and the Holm correction
 # ---------------------------------------------------------------------------
-def critical_value(confidence: float, df: float | None) -> float:
-    """Two-sided critical value: Student's t with df, or the standard normal z when df is None."""
+def critical_value(confidence: float, df: float) -> float:
+    """Two-sided critical value from Student's t-distribution."""
     upper = 1 - (1 - confidence) / 2
-    return float(stats.norm.ppf(upper) if df is None else stats.t.ppf(upper, df))
+    return float(stats.t.ppf(upper, df))
 
 
 # SciPy has no Holm correction (only Benjamini-Hochberg), so it is done here.
@@ -180,10 +179,10 @@ def summarize(values: list[float], confidence: float) -> dict:
         return summary
     std = statistics.stdev(values)
     se = std / math.sqrt(n)
-    df = n - 1 if n <= T_MAX_N else None
+    df = n - 1
     critical = critical_value(confidence, df)
     summary.update(
-        std=std, se=se, method="t" if df is not None else "z", df=df, critical_value=critical,
+        std=std, se=se, method="t", df=df, critical_value=critical,
         ci_low=summary["mean"] - critical * se, ci_high=summary["mean"] + critical * se,
     )
     return summary
@@ -198,27 +197,18 @@ def welch(a: list[float], b: list[float], confidence: float) -> dict | None:
     se = math.sqrt(share_a + share_b)
     if se == 0:
         return None
-    if n_a > T_MAX_N and n_b > T_MAX_N:
-        # Large samples: normal (z) approximation.
-        diff = statistics.fmean(b) - statistics.fmean(a)
-        statistic = diff / se
-        critical = critical_value(confidence, None)
-        df, p_value = None, 2 * stats.norm.sf(abs(statistic))
-        ci_low, ci_high = diff - critical * se, diff + critical * se
-    else:
-        # b first, so the statistic and interval are for mean(b) - mean(a).
-        # SciPy warns about precision loss when every value on one side is equal (e.g. a peak
-        # backlog of 1 in all runs). That is a valid sample: se was computed exactly above and is
-        # not 0, so the test is sound and the warning is noise.
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", "Precision loss occurred in moment calculation", RuntimeWarning)
-            result = stats.ttest_ind(b, a, equal_var=False)
-        interval = result.confidence_interval(confidence)
-        statistic, p_value, df = result.statistic, result.pvalue, result.df
-        ci_low, ci_high = interval.low, interval.high
+    # b first, so the statistic and interval are for mean(b) - mean(a).
+    # SciPy warns about precision loss when every value on one side is equal (e.g. a peak
+    # backlog of 1 in all runs). That is a valid sample: se was computed exactly above and is
+    # not 0, so the test is sound and the warning is noise.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Precision loss occurred in moment calculation", RuntimeWarning)
+        result = stats.ttest_ind(b, a, equal_var=False)
+    interval = result.confidence_interval(confidence)
     return {
-        "se_diff": se, "method": "t" if df is not None else "z", "df": None if df is None else float(df),
-        "statistic": float(statistic), "p_value": float(p_value), "ci_low": float(ci_low), "ci_high": float(ci_high),
+        "se_diff": se, "method": "t", "df": float(result.df),
+        "statistic": float(result.statistic), "p_value": float(result.pvalue),
+        "ci_low": float(interval.low), "ci_high": float(interval.high),
     }
 
 
@@ -278,6 +268,7 @@ def comparison_rows(
                 row: dict[str, object] = {
                     "compared_factor": factor, **shared_factors, "metric": metric,
                     "level_a": level_a, "level_b": level_b, "n_a": len(a), "n_b": len(b),
+                    "confidence": confidence,
                 }
                 if a and b:
                     mean_a, mean_b = statistics.fmean(a), statistics.fmean(b)
@@ -305,7 +296,9 @@ def main() -> int:
         description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("results_csv", type=Path, help="per-run CSV written by aggregate_results.py")
-    parser.add_argument("-o", "--output", type=Path, help="confidence-interval CSV to write (default: stdout)")
+    ci_dest = parser.add_mutually_exclusive_group()
+    ci_dest.add_argument("-o", "--output", type=Path, help="confidence-interval CSV to write (default: stdout)")
+    ci_dest.add_argument("--no-ci", action="store_true", help="skip writing the confidence-interval CSV")
     parser.add_argument("--confidence", type=float, default=0.95, help="confidence level (default: 0.95)")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument(
@@ -314,12 +307,16 @@ def main() -> int:
     selection.add_argument("--all-metrics", action="store_true", help="analyze every numeric metric column")
     parser.add_argument("--exclude-flagged", action="store_true", help="leave out runs with cpu_model_flag 1")
     parser.add_argument("--compare", action="append", metavar="FACTOR", help="compare twins differing in FACTOR; repeatable")
-    parser.add_argument("--comparisons-output", type=Path, help="comparison CSV to write (required with --compare)")
+    parser.add_argument(
+        "--comparisons-output", type=Path, help="comparison CSV to write (default: stdout when -o or --no-ci is set)"
+    )
     args = parser.parse_args()
     if not 0 < args.confidence < 1:
         parser.error("--confidence must be between 0 and 1, e.g. 0.95")
-    if args.compare and not args.comparisons_output:
-        parser.error("--compare requires --comparisons-output")
+    if args.no_ci and not args.compare:
+        parser.error("--no-ci requires --compare")
+    if args.compare and not args.comparisons_output and not args.output and not args.no_ci:
+        parser.error("--compare requires --comparisons-output unless -o/--output or --no-ci is set")
 
     try:
         runs, factors, metrics = read_runs(args.results_csv)
@@ -349,11 +346,12 @@ def main() -> int:
         return 1
 
     conditions = group_conditions(runs, factors)
-    write_csv(
-        confidence_rows(conditions, factors, metrics, args.confidence),
-        [*factors, "metric", *CI_STATS],
-        args.output,
-    )
+    if not args.no_ci:
+        write_csv(
+            confidence_rows(conditions, factors, metrics, args.confidence),
+            [*factors, "metric", *CI_STATS],
+            args.output,
+        )
     if args.compare:
         rows, untested = [], 0
         for factor in dict.fromkeys(args.compare):

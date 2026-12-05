@@ -521,6 +521,7 @@ def write_csv(rows: list[dict], columns: list[str], output: Path | None) -> None
     if output is None:
         write(sys.stdout)
     else:
+        output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", newline="") as handle:
             write(handle)
 
